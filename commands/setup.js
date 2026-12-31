@@ -55,7 +55,9 @@ module.exports = {
     .addRoleOption((opt) =>
       opt.setName('unverified_role').setDescription('Optional: role given to new members until they verify').setRequired(false))
     .addChannelOption((opt) =>
-      opt.setName('age_alert_channel').setDescription('Where staff are alerted when someone says they are under 13 (default: log channel)').addChannelTypes(...TEXT_CHANNELS).setRequired(false)),
+      opt.setName('age_alert_channel').setDescription('Where staff are alerted when someone says they are under 13 (default: log channel)').addChannelTypes(...TEXT_CHANNELS).setRequired(false))
+    .addBooleanOption((opt) =>
+      opt.setName('ask_nickname').setDescription('Ask "What would you like to be called?" when verifying, and set it as their nickname').setRequired(false)),
 
   async execute(interaction) {
     const { guild } = interaction;
@@ -71,6 +73,7 @@ module.exports = {
     const logChannel = interaction.options.getChannel('log_channel');
     const unverifiedRole = interaction.options.getRole('unverified_role');
     const ageAlertChannel = interaction.options.getChannel('age_alert_channel');
+    const askNickname = interaction.options.getBoolean('ask_nickname'); // null = keep what was there
 
     const me = guild.members.me || (await guild.members.fetchMe());
     const myTop = me.roles.highest;
@@ -137,6 +140,7 @@ module.exports = {
       logChannelId: logChannel ? logChannel.id : undefined,
       unverifiedRoleId: unverifiedRole ? unverifiedRole.id : undefined,
       ageAlertChannelId: ageAlertChannel ? ageAlertChannel.id : undefined,
+      askNickname: askNickname === null ? undefined : askNickname,
       setupAt: typeof before.setupAt === 'number' ? before.setupAt : Date.now(),
       setupBy: interaction.user.id,
     });
@@ -174,6 +178,7 @@ module.exports = {
       `**Honeypot channel:** ${mention(saved.honeypotChannelId, 'channel')}`,
       `**Log channel:** ${mention(settings.modLogChannelId(guild), 'channel')}`,
       `**Under-13 alerts:** ${mention(settings.ageAlertChannelId(guild), 'channel')}${saved.ageAlertChannelId ? '' : ' *(the log channel)*'}`,
+      `**Nickname question:** ${saved.askNickname ? 'On: new members are asked what they want to be called' : 'Off'}`,
     ];
     if (posted.length > 0) lines.push('', `Posted ${posted.join(', and ')}.`);
     if (failed.length > 0) lines.push('', `⚠️ I couldn't post ${failed.join(', or ')}. Check my permissions there and run \`/setup\` again.`);
@@ -194,6 +199,12 @@ module.exports = {
           ? `Members who still have the unverified role ${config.verifyKickHours} hours after joining are kicked automatically.`
           : `Members who join from now on and don't verify within ${config.verifyKickHours} hours are kicked automatically. People who were already here are left alone.`
       );
+    }
+    if (saved.askNickname) {
+      if (!me.permissions.has(PermissionFlagsBits.ManageNicknames)) {
+        notes.push("The nickname question is on, but I don't have **Manage Nicknames**, so I can't set anyone's nickname. Give my role that permission.");
+      }
+      notes.push("Members can change their nickname later themselves if they have Discord's **Change Nickname** permission (Server Settings > Roles > @everyone). I can't change the server owner's nickname, or anyone's whose top role is above mine.");
     }
     if (notes.length > 0) lines.push('', ...notes.map((n) => `- ${n}`));
 

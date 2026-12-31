@@ -103,6 +103,12 @@ function honeypotChannelId(guildId) {
   return getStored(guildId).honeypotChannelId || null;
 }
 
+// Whether verifying also asks "What would you like to be called?" and sets the answer as their
+// nickname in this server. Off unless /setup turned it on.
+function askNickname(guildId) {
+  return getStored(guildId).askNickname === true;
+}
+
 // When /setup was first run here (a timestamp), or null. Used as the "only kick people who joined
 // after this" line for servers that don't use an unverified role.
 function setupAt(guildId) {
@@ -130,6 +136,7 @@ module.exports = {
   ticketCategoryId,
   honeypotChannelId,
   ageAlertChannelId,
+  askNickname,
   setupAt,
   guildContext,
   currentGuildId,

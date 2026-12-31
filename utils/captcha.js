@@ -7,6 +7,7 @@ const {
   TextInputBuilder,
   TextInputStyle,
   MessageFlags,
+  escapeMarkdown,
 } = require('discord.js');
 const config = require('../config');
 const settings = require('./guildSettings');
@@ -31,6 +32,7 @@ const MODAL_PREFIX = 'verify-modal'; // the modal's customId, so handleSubmit kn
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const CODE_LENGTH = 6;
 const CODE_LIFETIME_MS = 5 * 60 * 1000;
+const NICKNAME_MAX = 32; // Discord's limit
 
 const pendingCodes = new Map(); // userId -> { code, expiresAt }
 
@@ -277,6 +279,19 @@ async function confirmAge(interaction) {
     .setRequired(true);
 
   modal.addComponents(new ActionRowBuilder().addComponents(input));
+
+  // Servers that turned it on in /setup also ask what the member wants to be called
+  if (settings.askNickname(interaction.guild.id)) {
+    const nickname = new TextInputBuilder()
+      .setCustomId('nickname')
+      .setLabel('What would you like to be called?')
+      .setPlaceholder('This will be your name in this server')
+      .setStyle(TextInputStyle.Short)
+      .setMinLength(1)
+      .setMaxLength(NICKNAME_MAX)
+      .setRequired(true);
+    modal.addComponents(new ActionRowBuilder().addComponents(nickname));
+  }
   return interaction.showModal(modal);
 }
 
@@ -319,11 +334,33 @@ async function submitVerification(interaction) {
     if (unverifiedRoleId && member.roles.cache.has(unverifiedRoleId)) {
       await member.roles.remove(unverifiedRoleId);
     }
-    await interaction.reply({ content: "✅ You're verified! Welcome in.", flags: MessageFlags.Ephemeral });
   } catch (err) {
     console.error('[captcha] Failed to update roles after verification:', err);
-    await interaction.reply({
+    return interaction.reply({
       content: "Your code was correct, but I couldn't update your roles — I probably need a higher position in the role list, or the Manage Roles permission. Ask an admin to check.",
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  // The name they asked to be called, as their nickname in this server
+  const changeTip = 'You can change it any time: tap or right-click your name and choose **Edit Server Profile**.';
+  let nickname = null;
+  try {
+    nickname = interaction.fields.getTextInputValue('nickname');
+  } catch {
+    nickname = null; // this server doesn't ask
+  }
+  nickname = nickname ? nickname.replace(/\s+/g, ' ').trim().slice(0, NICKNAME_MAX) : '';
+  if (!nickname) {
+    return interaction.reply({ content: "✅ You're verified! Welcome in.", flags: MessageFlags.Ephemeral });
+  }
+  try {
+    await member.setNickname(nickname, 'Chosen when verifying');
+    return interaction.reply({ content: `✅ You're verified! Welcome in, **${escapeMarkdown(nickname)}**.\n${changeTip}`, flags: MessageFlags.Ephemeral });
+  } catch (err) {
+    console.error('[captcha] Failed to set nickname after verification:', err);
+    return interaction.reply({
+      content: `✅ You're verified! Welcome in.\nI couldn't set your nickname, so you can set it yourself: tap or right-click your name and choose **Edit Server Profile**.`,
       flags: MessageFlags.Ephemeral,
     });
   }
