@@ -6,6 +6,7 @@ const config = require('../config');
 const { logAction } = require('../utils/logger');
 const { syncLevelRank } = require('./groupranks');
 const { registerAppealRoutes } = require('./appeals');
+const { registerDashboardRoutes } = require('./dashboard');
 
 // Explicit deny-list: these are NEVER logged, no matter what the game sends. This is the one place
 // that decides that, so if Roblox ever sends "doors_set" (the entrance toggle) by mistake, or a
@@ -269,6 +270,9 @@ function createWebhookServer(client) {
       return res.status(500).json({ error: 'Ranking failed' });
     }
   });
+
+  // The web dashboard (set Toby up from a web page): see webhook/dashboard.js
+  registerDashboardRoutes(app, client);
 
   app.listen(config.webhookPort, () => {
     console.log(`Webhook server listening on port ${config.webhookPort}`);
