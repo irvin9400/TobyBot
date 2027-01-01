@@ -92,4 +92,10 @@ module.exports = {
 
   // Posts here right after startup, and right before shutting down for a deploy/restart.
   statusChannelId: process.env.STATUS_CHANNEL_ID || null,
+
+  // The web dashboard (see webhook/dashboard.js), e.g. DASHBOARD_URL=https://tobybot.irvinhouse.net
+  // DISCORD_CLIENT_SECRET is on the Discord Developer Portal: your app > OAuth2 > Client Secret.
+  // The dashboard stays switched off until both are set.
+  dashboardUrl: (process.env.DASHBOARD_URL || '').trim().replace(/\/+$/, ''),
+  discordClientSecret: process.env.DISCORD_CLIENT_SECRET || null,
 };

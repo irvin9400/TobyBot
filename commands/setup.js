@@ -8,34 +8,11 @@
 // Running it again updates whatever you pass and posts the messages again. Options you leave out
 // keep the value they already had.
 
-const { SlashCommandBuilder, PermissionFlagsBits, MessageFlags, ChannelType, EmbedBuilder } = require('discord.js');
+const { SlashCommandBuilder, PermissionFlagsBits, MessageFlags } = require('discord.js');
 const config = require('../config');
 const settings = require('../utils/guildSettings');
-const { buildPanelMessage, buildNoticeMessage } = require('../utils/captcha');
-
-const TEXT_CHANNELS = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
-
-function honeypotWarning() {
-  const embed = new EmbedBuilder()
-    .setTitle('🚫 Do not post here')
-    .setDescription(
-      'This channel is a trap for spam bots.\n\n' +
-        '**Anyone who sends a message here is removed from the server automatically.** ' +
-        'There is nothing to see here, so please leave it alone.'
-    )
-    .setColor(0xe44848);
-  return { embeds: [embed] };
-}
-
-// What the bot is missing in a channel it needs to post in ('' if nothing)
-function missingToPost(channel, me) {
-  const perms = channel.permissionsFor(me);
-  const missing = [];
-  if (!perms?.has(PermissionFlagsBits.ViewChannel)) missing.push('View Channel');
-  if (!perms?.has(PermissionFlagsBits.SendMessages)) missing.push('Send Messages');
-  if (!perms?.has(PermissionFlagsBits.EmbedLinks)) missing.push('Embed Links');
-  return missing.join(', ');
-}
+// The checks and saving are shared with the web dashboard, so both follow the same rules
+const { TEXT_CHANNELS, findProblems, saveSetup, postSetupMessages } = require('../utils/setupCore');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -79,50 +56,18 @@ module.exports = {
     const myTop = me.roles.highest;
 
     // ---- Things that would make setup pointless: stop before saving anything ----
-    const problems = [];
-
-    const roleProblem = (role, label) => {
-      if (role.id === guild.id) return `${label} can't be @everyone.`;
-      if (role.managed) return `${label} (${role}) is managed by Discord or another bot, so I can't give it to anyone. Pick a normal role.`;
-      if (role.comparePositionTo(myTop) >= 0) {
-        return `${label} (${role}) is above or level with my highest role (${myTop}). Drag my role above it in Server Settings > Roles.`;
-      }
-      return null;
+    // (An option left out keeps what was saved before, so it's undefined here, not null)
+    const choice = {
+      verifyChannel,
+      verifiedRole,
+      modRole,
+      honeypotChannel: honeypotChannel ?? undefined,
+      logChannel: logChannel ?? undefined,
+      unverifiedRole: unverifiedRole ?? undefined,
+      ageAlertChannel: ageAlertChannel ?? undefined,
+      askNickname,
     };
-
-    if (!me.permissions.has(PermissionFlagsBits.ManageRoles)) {
-      problems.push("I don't have the **Manage Roles** permission, so I can't give anyone the verified role.");
-    }
-    const verifiedProblem = roleProblem(verifiedRole, 'The verified role');
-    if (verifiedProblem) problems.push(verifiedProblem);
-    if (unverifiedRole) {
-      const unverifiedProblem = roleProblem(unverifiedRole, 'The unverified role');
-      if (unverifiedProblem) problems.push(unverifiedProblem);
-      if (unverifiedRole.id === verifiedRole.id) problems.push("The verified and unverified roles can't be the same role.");
-    }
-    if (modRole.id === guild.id) problems.push("The mod role can't be @everyone.");
-
-    const verifyMissing = missingToPost(verifyChannel, me);
-    if (verifyMissing) problems.push(`I can't post in ${verifyChannel}. I'm missing: ${verifyMissing}.`);
-
-    if (honeypotChannel) {
-      if (honeypotChannel.id === verifyChannel.id) problems.push("The honeypot can't be the verification channel: everyone would be trapped.");
-      if (logChannel && honeypotChannel.id === logChannel.id) problems.push("The honeypot can't be the log channel.");
-      const honeypotMissing = missingToPost(honeypotChannel, me);
-      if (honeypotMissing) problems.push(`I can't post in ${honeypotChannel}. I'm missing: ${honeypotMissing}.`);
-      if (!me.permissions.has(PermissionFlagsBits.BanMembers)) {
-        problems.push("The honeypot needs the **Ban Members** permission, which I don't have.");
-      }
-    }
-    if (ageAlertChannel) {
-      if (ageAlertChannel.id === verifyChannel.id) problems.push("The age alert channel should be a staff-only channel, not the verification channel.");
-      const alertMissing = missingToPost(ageAlertChannel, me);
-      if (alertMissing) problems.push(`I can't post in ${ageAlertChannel}. I'm missing: ${alertMissing}.`);
-    }
-    if (logChannel) {
-      const logMissing = missingToPost(logChannel, me);
-      if (logMissing) problems.push(`I can't post in ${logChannel}. I'm missing: ${logMissing}.`);
-    }
+    const problems = findProblems(guild, me, choice);
 
     if (problems.length > 0) {
       return interaction.editReply({
@@ -130,41 +75,9 @@ module.exports = {
       });
     }
 
-    // ---- Save ----
-    const before = settings.getStored(guild.id);
-    const saved = settings.update(guild.id, {
-      verifyChannelId: verifyChannel.id,
-      verifiedRoleId: verifiedRole.id,
-      modRoleId: modRole.id,
-      honeypotChannelId: honeypotChannel ? honeypotChannel.id : undefined, // left out = keep what was there
-      logChannelId: logChannel ? logChannel.id : undefined,
-      unverifiedRoleId: unverifiedRole ? unverifiedRole.id : undefined,
-      ageAlertChannelId: ageAlertChannel ? ageAlertChannel.id : undefined,
-      askNickname: askNickname === null ? undefined : askNickname,
-      setupAt: typeof before.setupAt === 'number' ? before.setupAt : Date.now(),
-      setupBy: interaction.user.id,
-    });
-
-    // ---- Post the messages ----
-    const posted = [];
-    const failed = [];
-    try {
-      await verifyChannel.send(buildNoticeMessage());
-      await verifyChannel.send(buildPanelMessage());
-      posted.push(`the verify notice and button in ${verifyChannel}`);
-    } catch (err) {
-      console.error('[setup] Failed to post the verify panel:', err);
-      failed.push(`the verify panel in ${verifyChannel}`);
-    }
-    if (honeypotChannel) {
-      try {
-        await honeypotChannel.send(honeypotWarning());
-        posted.push(`the warning in ${honeypotChannel}`);
-      } catch (err) {
-        console.error('[setup] Failed to post the honeypot warning:', err);
-        failed.push(`the warning in ${honeypotChannel}`);
-      }
-    }
+    // ---- Save, then post the messages ----
+    const saved = saveSetup(guild, choice, interaction.user.id);
+    const { posted, failed } = await postSetupMessages(choice);
 
     // ---- Tell them what's set, and anything worth knowing ----
     const mention = (id, kind) => (id ? (kind === 'role' ? `<@&${id}>` : `<#${id}>`) : '*not set*');
